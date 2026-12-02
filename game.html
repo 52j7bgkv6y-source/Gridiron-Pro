@@ -2496,7 +2496,7 @@ const TEAMS = {
 // ── game state ──
 const G = {
     screen: "title", book: null, oppBook: null,
-    settings: { mode: "game", play: "both", aiView: "skip", qlen: 5, diff: 0, homeName: "YOU", awayName: "SCOUT", camera: "auto", qb: "you" },
+    settings: { mode: "game", play: "both", aiView: "skip", speed: "starter", qlen: 5, diff: 0, homeName: "YOU", awayName: "SCOUT", camera: "auto", qb: "you" },
     gm: null, call: null, P: null, view: null, cam: { x: FW / 2, y: 0, ready: false }, input: { x: 0, y: 0, sprint: false, keys: {} },
     bubbles: [], lastTs: 0, acc: 0, replay: null, toast: null,
 };
@@ -2513,6 +2513,34 @@ const userSide = () => (G.gm.poss === "home" ? "O" : "D");
 // Full game, one side only: the AI coach calls and plays your other unit's series.
 const autoSeries = () => G.settings.mode === "game" && G.settings.play !== "both" && !!G.gm && (G.settings.play === "offense") !== (userSide() === "O");
 const autoUnit = () => (userSide() === "O" ? "offense" : "defense");
+// Game speed = how fast the play comes at you. The sim runs in real high school seconds,
+// so All-State is true Illinois varsity speed; the lower levels slow the clock to give
+// you more time to see it. Physical ability is the same at every level (see boostUser).
+const SPEEDS = {
+    starter: { label: "Starter", scale: 0.6, note: "60% speed: about two-thirds more time to see each read" },
+    allconf: { label: "All-Conference", scale: 0.8, note: "80% speed: a beat more time than the real thing" },
+    allstate: { label: "All-State", scale: 1.0, note: "full speed: plays come at you as fast as an Illinois varsity game" },
+};
+const speedOf = () => SPEEDS[G.settings.speed] || SPEEDS.starter;
+// Whoever you control can make any play he reads right: he's at least as fast, quick and sure
+// as the best player he's up against, at every speed setting. (The rest of the team is unchanged.)
+function boostUser(P) {
+    const S = P.S, id = S.user.id;
+    if (P.boosted === id) return;
+    const prev = P.boosted != null ? S.byId.get(P.boosted) : null;
+    if (prev && prev.__orig) { prev.maxSpd = prev.__orig.maxSpd; prev.accel = prev.__orig.accel; Object.assign(prev.r, prev.__orig.r); prev.__orig = null; }
+    P.boosted = id;
+    const me = id != null ? S.byId.get(id) : null; if (!me) return;
+    const opp = (me.side === "O" ? S.def : S.off).filter(o => o.role !== "OL");
+    const top = (k) => Math.max.apply(null, opp.map(o => o[k]).concat([0]));
+    const topR = (k) => Math.max.apply(null, opp.map(o => o.r[k] || 0).concat([0]));
+    me.__orig = { maxSpd: me.maxSpd, accel: me.accel, r: { agi: me.r.agi, elu: me.r.elu, tak: me.r.tak, bsk: me.r.bsk, tha: me.r.tha, thp: me.r.thp, cth: me.r.cth } };
+    me.maxSpd = Math.max(me.maxSpd, top("maxSpd") * 1.02);
+    me.accel = Math.max(me.accel, top("accel") * 1.02);
+    me.r.agi = Math.max(me.r.agi, topR("agi") + 2);
+    if (me.side === "D") { me.r.tak = Math.max(me.r.tak, 80); me.r.bsk = Math.max(me.r.bsk, 72); }
+    else { me.r.elu = Math.max(me.r.elu, topR("tak") + 4); me.r.cth = Math.max(me.r.cth, 80); if (me === S.qb && !S.user.autoQB) { me.r.tha = Math.max(me.r.tha, 78); me.r.thp = Math.max(me.r.thp, 76); } }
+}
 const teamName = (t) => (t === "home" ? G.settings.homeName : G.settings.awayName);
 function spotText(ballOn) {
     const b = Math.round(ballOn);
@@ -2718,8 +2746,9 @@ function stepPlay(dt) {
     const ix = G.input.x, iy = G.input.y;
     S.user.input = { x: ix * dir, y: iy * dir };
     S.user.sprint = G.input.sprint;
-    G.acc += dt * (P.auto ? 2 : 1); // the AI's series plays at 2x
+    G.acc += dt * (P.auto ? 2 : speedOf().scale); // the AI's series plays at 2x; yours at your game speed
     while (G.acc >= DT && S.phase !== "dead") {
+        if (!P.auto) boostUser(P);
         E.step(S, DT); G.acc -= DT;
         // auto-switch: on offense you take whoever has the ball
         const h = S.ball.holder;
@@ -3417,8 +3446,14 @@ function modal(html, wire) { const m = $("#modal"); m.innerHTML = `<div class="m
 function closeModal() { hideLayer("modal"); }
 function pauseMenu() {
     modal(`<div class="m-k">PAUSED</div><div class="m-row" style="flex-direction:column;align-items:stretch">
-      <button class="btn" data-x>RESUME</button><button class="btn ghost" data-help>CONTROLS</button><button class="btn ghost" data-quit>QUIT TO MENU</button></div>`, (m) => {
+      <button class="btn" data-x>RESUME</button><button class="btn ghost" data-speed>GAME SPEED: ${esc(speedOf().label.toUpperCase())}</button><button class="btn ghost" data-help>CONTROLS</button><button class="btn ghost" data-quit>QUIT TO MENU</button></div>
+      <div class="m-note" data-snote>${esc(speedOf().note)}</div>`, (m) => {
         $("[data-x]", m).onclick = closeModal;
+        $("[data-speed]", m).onclick = () => {
+            const order = ["starter", "allconf", "allstate"];
+            G.settings.speed = order[(order.indexOf(G.settings.speed) + 1) % order.length]; DB.set("settings", G.settings);
+            $("[data-speed]", m).textContent = "GAME SPEED: " + speedOf().label.toUpperCase(); $("[data-snote]", m).textContent = speedOf().note; updateHUD();
+        };
         $("[data-help]", m).onclick = () => { closeModal(); controlsHelp(); };
         $("[data-quit]", m).onclick = () => { closeModal(); G.skipping = false; G.P = null; G.gm = null; ["call", "result", "ctl", "final"].forEach(hideLayer); showTitle(); };
     });
@@ -3460,6 +3495,7 @@ function showTitle() {
         <label>MODE<select data-s="mode"><option value="game">Full game</option><option value="offense">Offense practice</option><option value="defense">Defense practice</option></select></label>
         <label>YOU PLAY<select data-s="play" ${G.settings.mode === "game" ? "" : "disabled"}><option value="both">Both sides</option><option value="offense">Offense only</option><option value="defense">Defense only</option></select></label>
         <label>AI'S SERIES<select data-s="aiView" ${G.settings.mode === "game" && G.settings.play !== "both" ? "" : "disabled"}><option value="skip">Skip, show a recap</option><option value="watch">Watch at 2×</option></select></label>
+        <label>GAME SPEED<select data-s="speed"><option value="starter">Starter (easy)</option><option value="allconf">All-Conference</option><option value="allstate">All-State</option></select></label>
         <label>QUARTERS<select data-s="qlen"><option value="3">3 min</option><option value="5">5 min</option><option value="8">8 min</option><option value="15">15 min</option></select></label>
         <label>QB<select data-s="qb"><option value="you">You throw</option><option value="ai">AI reads, you can throw first</option></select></label>
         <label>DIFFICULTY<select data-s="diff"><option value="-15">Rookie</option><option value="0">Pro</option><option value="10">All-Pro</option><option value="20">All-Madden</option></select></label>
