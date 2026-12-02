@@ -2726,8 +2726,9 @@ function startPlay(offPlay, defPlay, opts) {
     else { const lb = S.def.filter(d => d.role === "LB").sort((a, b) => Math.abs(a.x - S.ballX) - Math.abs(b.x - S.ballX))[0] || S.def[0]; S.user.id = lb && lb.id; }
     G.screen = "presnap"; G.cam.ready = false;
     const touchy = G.touch || (window.matchMedia && matchMedia("(pointer: coarse)").matches);
-    if (touchy) setHint(side === "O" ? "Tap SNAP · then tap a bubble to throw" : "Tap a defender to play him · READY");
-    else setHint(side === "O" ? (G.settings.qb === "ai" ? "SNAP: Space / A · the AI reads it unless you throw first (1–5)" : "SNAP: Space / A · throw: 1–5 or tap a bubble · scramble: move") : "Pick your man: tap a defender or Q / LB · READY: Space / A");
+    const keys = side === "O" && S.reads.length ? "Throw: " + keyLegend(S) : "";
+    if (touchy) setHint(side === "O" ? (keys ? keys + " · " : "") + "Tap SNAP · then tap a bubble to throw" : "Tap a defender to play him · READY");
+    else setHint(side === "O" ? (keys ? keys + "  ·  " : "") + (G.settings.qb === "ai" ? "SNAP: Space / A · the AI reads it unless you throw first" : "SNAP: Space / A · keys 1–5 or number pad · scramble: move") : "Pick your man: tap a defender or Q / LB · READY: Space / A");
     updateHUD();
     showLayer("ctl");
     setButtons();
@@ -2735,7 +2736,8 @@ function startPlay(offPlay, defPlay, opts) {
 function snap() {
     const P = G.P; if (!P || P.started) return;
     P.started = true; G.screen = "live"; G.acc = 0;
-    setHint(P.auto ? "The AI is playing your " + autoUnit() + " · SKIP DRIVE (N)" : "");
+    G.hintIsLegend = !P.auto && P.side === "O" && !!P.S.qb && P.S.user.id === P.S.qb.id && P.S.reads.length > 0;
+    setHint(P.auto ? "The AI is playing your " + autoUnit() + " · SKIP DRIVE (N)" : (G.hintIsLegend ? "Throw: " + keyLegend(P.S) : ""));
     setButtons();
 }
 function stepPlay(dt) {
@@ -2758,6 +2760,8 @@ function stepPlay(dt) {
             P.prevHolder = h;
         }
     }
+    // the throw legend goes away once the ball leaves the QB's hands
+    if (G.hintIsLegend && (S.ball.holder !== (S.qb && S.qb.id) || S.phase !== "live")) { G.hintIsLegend = false; setHint(""); }
     if (S.phase === "dead" && !P.done) { P.done = true; P.doneAt = performance.now(); setTimeout(() => { if (G.P === P) finishPlay(); }, P.auto ? 450 : 900); }
 }
 function switchDefender(toBall) {
@@ -3181,12 +3185,14 @@ function idleView() { const g = G.gm; return { own: g ? g.ballOn : 25, ytg: g ? 
 // Throw targets over the receivers' heads while you have the ball at QB.
 const PAD_KEYS = ["A", "B", "X", "Y", "RB"];
 function drawBubbles(V, tops) {
-    const P = G.P; if (!P || !P.started || G.replay) return;
+    const P = G.P; if (!P || G.replay || P.auto) return;
     const S = P.S;
-    if (P.side !== "O" || !S.qb || S.ball.holder !== S.qb.id || S.user.id !== S.qb.id || S.phase !== "live") return;
-    const reads = S.reads.filter(r => r.mode === "route" || r.mode === "check").slice(0, 5);
-    reads.forEach((r, i) => {
+    const pre = !P.started && G.screen === "presnap";
+    if (P.side !== "O" || !S.qb || S.user.id !== S.qb.id) return;
+    if (!pre && (S.ball.holder !== S.qb.id || S.phase !== "live")) return;
+    throwKeys(S).forEach((r, i) => {
         const hd = tops[r.id]; if (!hd) return;
+        if (!pre && !canTarget(r)) return;
         const x = hd[0], y = hd[1] - 22, R = 13;
         ctx.fillStyle = ["#22c55e", "#ef4444", "#3b82f6", "#eab308", "#a855f7"][i];
         ctx.beginPath(); ctx.arc(x, y, R, 0, Math.PI * 2); ctx.fill();
@@ -3293,7 +3299,7 @@ function action(code, e) {
     const S = P.S;
     const me = S.byId.get(S.user.id);
     if (P.side === "O") {
-        const n = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3, Digit5: 4 }[code];
+        const n = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3, Digit5: 4, Numpad1: 0, Numpad2: 1, Numpad3: 2, Numpad4: 3, Numpad5: 4 }[code];
         if (n != null) throwTo(n, e && e.shiftKey ? "lob" : e && e.altKey ? "bullet" : null);
         if (code === "KeyT") E.userThrow(S, "__away");
         if (me && me.mode === "carrier") {
@@ -3306,12 +3312,19 @@ function action(code, e) {
         if (code === "KeyE") E.userMove(S, "swat");
     }
 }
+// Throw keys follow the play's read order (#1 = 1). They're numbered before the snap and
+// never shift during the play; a back who stays in to block keeps his number for a late release.
+function throwKeys(S) { return S.reads.slice(0, 5); }
+const canTarget = (r) => r.mode === "route" || r.mode === "check";
 function throwTo(i, style) {
     const P = G.P; if (!P) return;
     const S = P.S;
-    const reads = S.reads.filter(r => r.mode === "route" || r.mode === "check").slice(0, 5);
-    const r = reads[i]; if (!r) return;
+    const r = throwKeys(S)[i]; if (!r || !canTarget(r)) return;
     E.userThrow(S, r.id, style);
+}
+function keyLegend(S) {
+    const pad = G.padMode;
+    return throwKeys(S).map((r, i) => (pad ? PAD_KEYS[i] : String(i + 1)) + " " + r.label).join(" · ");
 }
 // gamepad
 const padPrev = {};
@@ -3464,7 +3477,7 @@ function controlsHelp() {
       <tr><td>Move</td><td>WASD / arrows</td><td>Left stick</td><td>Drag left side</td></tr>
       <tr><td>Sprint</td><td>Shift</td><td>RT</td><td>Hold SPRINT</td></tr>
       <tr><td>Snap / ready</td><td>Space</td><td>A or Start</td><td>SNAP</td></tr>
-      <tr><td>Throw to receiver</td><td>1–5 (Shift = lob)</td><td>A B X Y RB (hold LT = lob)</td><td>Tap the bubble</td></tr>
+      <tr><td>Throw to receiver</td><td>1–5 or number pad 1–5 (Shift = lob)</td><td>A B X Y RB (hold LT = lob)</td><td>Tap the bubble</td></tr>
       <tr><td>Throw away</td><td>T</td><td>LB</td><td>AWAY</td></tr>
       <tr><td>Juke · Spin · Truck · Dive</td><td>J · K · L · Space</td><td>X · B · Y · A</td><td>Buttons</td></tr>
       <tr><td>Switch defender</td><td>Q / Tab</td><td>LB</td><td>SWITCH or tap him</td></tr>
