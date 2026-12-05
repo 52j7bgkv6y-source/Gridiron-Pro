@@ -13,7 +13,7 @@
 /* Build stamp. Bump this string on every deploy: it is shown on the boot
    splash and exposed as window.__gpBuild, so you can confirm at a glance
    which build a phone or tablet is actually running. */
-window.__gpBuild = "2026-07-19i";
+window.__gpBuild = "2026-07-19j";
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", function () {
     navigator.serviceWorker.register("./sw.js").catch(function () {});
@@ -258,6 +258,85 @@ if ("serviceWorker" in navigator) {
     }, true);
   });
   window.addEventListener("scroll", function () { cancel(); }, { capture: true, passive: true });
+})();
+</script>
+<script>
+/* ── FULL SCREEN: HIDE THE CONTROLS (phones) ──────────────────────────
+   Full screen is for showing a play off, but on a phone the play bar,
+   the zoom buttons, the ✕ and the line-of-scrimmage handle all sit on
+   top of the field — held sideways, the play bar covers the backfield.
+   In the phone layout, full screen gets a HIDE button under the ✕. It
+   hides every control so only the field and the play are left. In that
+   view a small ▶ runs the play (■ stops it) and SHOW brings the
+   controls back. Leaving full screen always resets it, so the next full
+   screen starts with the controls showing. The website is untouched. */
+(function () {
+  var CL = "gp-fs-clean", box = null, bPlay = null, bTog = null, fadeT = null;
+  function root() { return document.documentElement; }
+  function on() { return root().classList.contains("gp-app"); }
+  function fs() { return document.querySelector(".app-screen.field-fs"); }
+  function clean() { return root().classList.contains(CL); }
+  function editorBtn() {
+    var s = fs(); if (!s) return null;
+    return s.querySelector('.gp-fctl-play button[title^="Stop the animation"]') ||
+           s.querySelector('.gp-fctl-play button[title^="Play the action"]') ||
+           s.querySelector('.gp-fctl-play button[title^="Draw a route or attach a zone"]');
+  }
+  function wake() {
+    if (!box) return;
+    box.classList.remove("gp-fsc-dim");
+    if (fadeT) clearTimeout(fadeT);
+    if (clean()) fadeT = setTimeout(function () { if (box && clean()) box.classList.add("gp-fsc-dim"); }, 2500);
+  }
+  function sync() {
+    if (!box) return;
+    var showing = on() && !!fs();
+    if (!showing && clean()) root().classList.remove(CL);
+    box.style.display = showing ? "flex" : "none";
+    if (!showing) return;
+    var c = clean(), b = editorBtn();
+    bTog.setAttribute("title", c ? "Show the play buttons, zoom and ✕ again" : "Hide every control so only the field and the play show. Tap SHOW to bring them back.");
+    bTog.setAttribute("aria-label", c ? "Show controls" : "Hide controls");
+    var stop = !!(b && /^Stop/.test(b.getAttribute("title") || ""));
+    var can = !!(b && !b.disabled);
+    bPlay.style.display = c && (stop || can) ? "flex" : "none";
+    bPlay.textContent = stop ? "■" : "▶";
+    bPlay.setAttribute("title", stop ? "Stop the play" : "Run the play");
+    bPlay.setAttribute("aria-label", stop ? "Stop the play" : "Run the play");
+  }
+  function build() {
+    if (box || !document.body) return;
+    box = document.createElement("div");
+    box.id = "gp-fs-clean";
+    box.style.display = "none";
+    bTog = document.createElement("button");
+    bTog.type = "button"; bTog.className = "gp-fsc-tog";
+    bTog.innerHTML = '<span class="gp-fsc-h">HIDE</span><span class="gp-fsc-hl">HIDE CONTROLS</span><span class="gp-fsc-s">SHOW</span>';
+    bPlay = document.createElement("button");
+    bPlay.type = "button"; bPlay.className = "gp-fsc-play";
+    box.appendChild(bTog); box.appendChild(bPlay);
+    document.body.appendChild(box);
+    bTog.addEventListener("click", function (e) {
+      e.preventDefault(); e.stopPropagation();
+      root().classList.toggle(CL);
+      var h = document.getElementById("gp-hint"); if (h) h.remove();
+      sync(); wake();
+    });
+    bPlay.addEventListener("click", function (e) {
+      e.preventDefault(); e.stopPropagation();
+      var b = editorBtn(); if (b && !b.disabled) b.click();
+      setTimeout(sync, 60); wake();
+    });
+    box.addEventListener("touchstart", wake, { passive: true });
+    sync();
+  }
+  function start() {
+    build();
+    /* Full screen is opened and closed inside the editor; a light check
+       keeps the button in step (it only reads two attributes). */
+    setInterval(sync, 350);
+  }
+  if (document.body) start(); else document.addEventListener("DOMContentLoaded", start);
 })();
 </script>
 <title>Gridiron Pro — Sign In</title>
@@ -31150,6 +31229,43 @@ if (typeof window !== "undefined")
      It now takes its full height and the dialog itself scrolls to it. ── */
   html.gp-app .mbox div:has(> textarea[placeholder^="Paste a previously-copied backup"]){
     flex:none!important;min-height:auto!important;overflow:visible!important;}
+
+  /* ── FULL SCREEN: HIDE THE CONTROLS (phones) ────────────────────────────
+     The HIDE / SHOW button (head script "FULL SCREEN: HIDE THE CONTROLS")
+     sits under the ✕. With it on, only the field and the play show: the
+     play bar, zoom, SNAP / ALIGN row, any open panel, the ✕ and the
+     line-of-scrimmage drag handle are hidden. */
+  #gp-fs-clean{
+    position:fixed;z-index:2147483601;
+    top:calc(62px + env(safe-area-inset-top));right:calc(10px + env(safe-area-inset-right));
+    flex-direction:column;align-items:flex-end;gap:8px;
+    transition:opacity .25s ease;-webkit-tap-highlight-color:transparent;}
+  #gp-fs-clean > button{
+    display:flex;align-items:center;justify-content:center;box-sizing:border-box;
+    min-width:44px;height:44px;padding:0 12px;margin:0;border-radius:8px;
+    border:1px solid rgba(255,255,255,0.3);background:rgba(10,10,18,0.88);color:#fff;
+    font-family:'Bebas Neue',sans-serif;font-size:15px;letter-spacing:0.07em;line-height:1;
+    cursor:pointer;backdrop-filter:blur(5px);-webkit-backdrop-filter:blur(5px);
+    box-shadow:0 3px 14px rgba(0,0,0,0.5);touch-action:manipulation;}
+  #gp-fs-clean > .gp-fsc-play{width:44px;padding:0;font-family:system-ui,sans-serif;font-size:16px;color:#4ade80;border-color:rgba(74,222,128,0.55);}
+  #gp-fs-clean .gp-fsc-hl,
+  #gp-fs-clean .gp-fsc-s{display:none;}
+  /* sideways the ✕ reads "EXIT FULL SCREEN", so this one says what it hides */
+  @media (orientation:landscape){
+    #gp-fs-clean .gp-fsc-h{display:none;}
+    #gp-fs-clean .gp-fsc-hl{display:inline;}
+  }
+  /* controls hidden: the button moves up into the ✕'s corner and says SHOW */
+  html.gp-fs-clean #gp-fs-clean{top:calc(10px + env(safe-area-inset-top));}
+  html.gp-fs-clean #gp-fs-clean .gp-fsc-h,
+  html.gp-fs-clean #gp-fs-clean .gp-fsc-hl{display:none!important;}
+  html.gp-fs-clean #gp-fs-clean .gp-fsc-s{display:inline;}
+  /* ...and fades back after a moment so it doesn't distract from the play */
+  #gp-fs-clean.gp-fsc-dim{opacity:0.4;}
+  html.gp-app.gp-fs-clean .app-screen.field-fs .field-wrap > :not(.field-svg),
+  html.gp-app.gp-fs-clean .gp-fs-exit,
+  html.gp-app.gp-fs-clean #gp-hint,
+  html.gp-app.gp-fs-clean .app-screen.field-fs .field-svg g:has(> rect[rx="3"][style*="ns-resize"]){display:none!important;}
 </style>
 </head>
 <body>
